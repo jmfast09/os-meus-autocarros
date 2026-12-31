@@ -1,0 +1,33 @@
+name: debug-metro-token
+
+on:
+  workflow_dispatch:
+
+jobs:
+  debug:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Fetch Metro Lisboa's CA chain
+        run: |
+          curl -s --connect-timeout 10 --max-time 30 "http://crt.sectigo.com/SectigoPublicServerAuthenticationCAOVR36.crt" -o /tmp/intermediate.der
+          curl -s --connect-timeout 10 --max-time 30 "http://crt.sectigo.com/SectigoPublicServerAuthenticationRootR46.p7c" -o /tmp/root.p7c
+          openssl x509 -inform DER -in /tmp/intermediate.der -out /tmp/intermediate.pem
+          openssl pkcs7 -inform DER -in /tmp/root.p7c -print_certs -out /tmp/root.pem
+          cat /tmp/intermediate.pem /tmp/root.pem /etc/ssl/certs/ca-certificates.crt > /tmp/ca-bundle.pem
+
+      - name: Request against the token endpoint (no verbose output — it would echo the Authorization header, and this repo is public)
+        env:
+          KEY: ${{ secrets.METRO_CONSUMER_KEY }}
+          SECRET: ${{ secrets.METRO_CONSUMER_SECRET }}
+        run: |
+          set +e
+          curl -s --connect-timeout 10 --max-time 30 --cacert /tmp/ca-bundle.pem -X POST "https://api.metrolisboa.pt:8243/token" -u "$KEY:$SECRET" -d "grant_type=client_credentials" -o /tmp/resp1.json -w "HTTP_CODE=%{http_code} TIME_TOTAL=%{time_total}\n"
+          echo "curl exit code: $?"
+          echo "--- response body ---"
+          cat /tmp/resp1.json 2>/dev/null || echo "(no body file)"
+          echo ""
+          echo "--- DNS resolution ---"
+          getent hosts api.metrolisboa.pt || echo "resolution failed"
+          echo "--- TCP connect test on 8243 (no TLS, no request) ---"
+          curl -s --connect-timeout 10 -v "telnet://api.metrolisboa.pt:8243" < /dev/null 2>&1 | tail -5
